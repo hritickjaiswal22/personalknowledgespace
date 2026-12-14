@@ -179,3 +179,57 @@ Group closely tied parts together (for example, `rag-core` with backend + worker
 [Monorepo vs. Polyrepo: Pros, Cons, and Best Practices](https://www.youtube.com/watch?v=S_SJF3LfCXA)
 
 This video gives a straightforward visual breakdown of monorepo versus polyrepo trade-offs and when each makes sense.
+
+# Auth Architecture
+
+Here is how the auth will work end-to-end with your Next.js + FastAPI + Supabase stack.
+
+### 🏗️ The Overall Architecture: Pass-Through Auth Token
+
+The most robust and recommended pattern for your setup is the **"Pass-through Auth Token"** model. Supabase Auth manages the user's browser session, and your Python backend independently verifies the identity of each request. The flow looks like this:
+
+![Auth Architecture](assets/auth_architecture.png)
+
+This is not a workaround; it is the standard architecture for decoupling a frontend from a backend while maintaining strong security. You use the Next.js middleware to own the browser session, and FastAPI to own API authorization.
+
+### 🧩 How Each Part of Your Stack Fits In
+
+#### 1. Next.js: Session Management & Middleware
+
+This is where the user's session lives. You will use the `@supabase/ssr` package, which provides the necessary tools for server-side authentication in the App Router.
+
+- **Client Creation**: You create different Supabase clients for the browser (`createBrowserClient`) and for server-side contexts like Server Components and Route Handlers (`createServerClient`). This allows you to use Server Components effectively because you can check the user's auth state on the server.
+- **Middleware (`middleware.ts`)**: This is **mandatory**. The primary job of the middleware is to refresh expired sessions. Server Components cannot write cookies, so the middleware is the only place where an expired access token can be refreshed automatically. Without it, user sessions would silently expire mid-session. It also handles protecting routes by redirecting unauthenticated users away from `/dashboard`-style pages.
+- **HttpOnly Cookies**: Your instinct was right. The session tokens are stored in **HttpOnly cookies**, which protects them from XSS attacks. The Next.js server can read these cookies to validate the user and retrieve the access token when it needs to talk to your Python backend.
+
+#### 2. Python (FastAPI): Independent JWT Verification
+
+Your Python backend does not need to use the `supabase-py` library for authentication. It can operate as a completely independent verifier.
+
+- **Forwarding the Token**: When a Next.js Server Component or Route Handler (your proxy) needs to call the FastAPI backend, it extracts the `access_token` from the user's session and includes it in the request headers as `Authorization: Bearer <access_token>`.
+- **Verifying the JWT**: FastAPI uses a standard Python JWT library (like `PyJWT` or `python-jose`) to verify the token's signature. Supabase uses asymmetric signing keys, so your backend can verify the token against Supabase's public **JWKS (JSON Web Key Set) endpoint** (`https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json`). You must validate the signature, issuer (`iss`), audience (`aud`), and expiration (`exp`) claims to ensure the token is authentic and hasn't expired.
+- **Using the User Identity**: Once verified, the token's payload contains the user's information, most importantly the `sub` (subject) claim, which is the user's unique ID. You can use this `user_id` in your endpoint logic.
+
+### 🔐 The Real Power: Row Level Security (RLS)
+
+This is where the Supabase choice pays off for a multi-tenant RAG app. Instead of manually writing checks in every FastAPI endpoint to ensure a user only accesses their own documents, you enforce security **at the database level**.
+
+- **How RLS Works**: You define policies in SQL directly on your tables. A simple, powerful policy for your document chunks table would be: `auth.uid() = user_id`.
+- **Automatic Enforcement**: When your FastAPI backend queries the database on behalf of a user, PostgreSQL automatically filters the rows based on the RLS policy. Even if a FastAPI endpoint had a bug and tried to fetch all rows, the database would only return the ones belonging to the authenticated user.
+- **The `auth.uid()` Function**: Supabase makes the authenticated user's ID available inside RLS policies via the `auth.uid()` function. When your FastAPI backend connects to the database, the user's identity (verified from the JWT) is passed to Postgres, and this function resolves to their ID.
+
+This means **security becomes a database-level invariant** rather than a set of business logic you must remember to implement in every Python function. For a RAG application where document chunks are inherently user-specific, this is a significant architectural advantage.
+
+### 💎 Summary
+
+The auth flow is clear and secure:
+
+1.  **Next.js** uses Supabase SSR to manage the user session in HttpOnly cookies, with middleware handling token refresh and route protection.
+2.  When calling your **FastAPI backend**, Next.js forwards the user's access token.
+3.  **FastAPI** independently verifies the JWT against Supabase's public keys, ensuring the request is authentic.
+4.  **Supabase's Row Level Security** automatically enforces that the user can only access their own data, providing a powerful and scalable security model for your RAG application.
+
+# References
+
+- Project Structure - https://gemini.google.com/app/0fe9861df79a396b?hl=en-IN
+- Auth Strcuture - https://chat.deepseek.com/a/chat/s/a2b93207-dbcc-4cd3-8f28-56f1349853e3
