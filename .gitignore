@@ -1,0 +1,29 @@
+# Python (catches backend/.venv or root .venv)
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node / Frontend (catches root and nested node_modules)
+node_modules/
+.next/
+dist/
+build/
+out/
+.turbo/
+
+# Environment variables & secrets (CRITICAL)
+.env
+.env.*
+!.env.example
+
+# Logs, OS, and editor artifacts
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
