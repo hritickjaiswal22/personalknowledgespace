@@ -1,20 +1,34 @@
+// frontend/app/dashboard/page.tsx (updated)
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 
-export default async function DashboardContent() {
+export default async function DashboardPage() {
   const supabase = await createClient();
   const {
-    data: { user },
-  } = await supabase.auth.getUser();
+    data: { session },
+  } = await supabase.auth.getSession();
 
-  if (!user) {
+  if (!session) {
     redirect("/login");
   }
 
+  // Forward the access token to your FastAPI backend
+  const res = await fetch("http://localhost:8000/api/me", {
+    headers: {
+      Authorization: `Bearer ${session.access_token}`,
+    },
+    // Disable Next.js caching for user-specific data
+    cache: "no-store",
+  });
+
+  const backendUser = res.ok ? await res.json() : null;
+
+  console.log("backendUser ---------------------->", backendUser);
+
   return (
     <div>
-      <h1>Welcome, {user.email}</h1>
-      <p>Your User ID: {user.id}</p>
+      <h1>Welcome, {session.user.email}</h1>
+      <p>FastAPI User ID: {backendUser?.user_id}</p>
     </div>
   );
 }

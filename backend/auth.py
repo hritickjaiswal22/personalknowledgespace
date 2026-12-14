@@ -5,6 +5,9 @@ from jwt import PyJWKClient
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dataclasses import dataclass
+from dotenv import load_dotenv
+
+load_dotenv()
 
 # HTTP Bearer scheme for extracting the token from the Authorization header
 bearer_scheme = HTTPBearer(auto_error=False)
