@@ -2,6 +2,8 @@
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 
+import ResumableUploader from "@/app/components/uploader";
+
 export default async function DashboardPage() {
   const supabase = await createClient();
   const {
@@ -23,12 +25,12 @@ export default async function DashboardPage() {
 
   const backendUser = res.ok ? await res.json() : null;
 
-  console.log("backendUser ---------------------->", backendUser);
-
   return (
     <div>
       <h1>Welcome, {session.user.email}</h1>
       <p>FastAPI User ID: {backendUser?.user_id}</p>
+
+      <ResumableUploader />
     </div>
   );
 }
