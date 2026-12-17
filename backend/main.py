@@ -1,8 +1,11 @@
 # backend/main.py
 from fastapi import FastAPI, Depends
 from auth import verify_supabase_jwt, AuthenticatedUser
+from uploads import router as uploads_router
 
 app = FastAPI(title="Knowledge Base API")
+
+app.include_router(uploads_router)
 
 @app.get("/api/health")
 def health_check():

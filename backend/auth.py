@@ -18,6 +18,7 @@ class AuthenticatedUser:
     email: str | None
     role: str
     claims: dict
+    raw_token: str
 
 # Cache the PyJWKClient (it internally caches keys)
 _jwks_client: PyJWKClient | None = None
@@ -79,6 +80,7 @@ def verify_supabase_jwt(
             email=payload.get("email"),
             role=payload.get("role", "authenticated"),
             claims=payload,
+            raw_token=token
         )
 
     except jwt.ExpiredSignatureError:
