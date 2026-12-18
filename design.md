@@ -10,6 +10,8 @@ The product scope simple:
 6. If the answer isn't available in the selected documents, the assistant clearly says so.
 7. Conversations are not ephemeral they are persisted within a knowledge base and can be continued upon.
 
+![Requirements](assets/requirements.webp)
+
 You don't need cross-space querying in your first version. Make it a future enhancement.
 
 ![Requirements](assets/requirements.png)
@@ -42,16 +44,38 @@ documents {
     id (unique, UUID)
     spaceId
     filename
-    type (ENUM - will have to decide what docs types to support pdfs, docs, etc)
-    size (in bytes)
-    locationPath (I am assuming that the original document will be stored somewhere else)
+    mimeType (mimeType is more flexible than maintaining an enum of document extensions.)
+    sizeInBytes
+    storageKey (storageKey identifies where the original file is stored.)
+    status (ENUM:
+        uploaded,
+        processing,
+        ready,
+        failed
+    ) (status tells you whether the document is ready for querying.)
     createdAt
     updatedAt
 
     (filename,spaceId) unique so that multiple same name files cannot be created inside one space
 }
 
-sessions {
+document_chunks {
+    id (UUID, PK)
+    documentId (FK)
+
+    chunkIndex (Position of the chunk within the document)
+    content (Actual extracted text)
+
+    pageNumber (nullable) (Original document page, useful for citations)
+
+    embedding (vector) (Numerical representation of the chunk)
+
+    createdAt
+
+    UNIQUE (documentId, chunkIndex)
+}
+
+conversations {
     id (unique, UUID)
     name
     description (null-able)
@@ -62,13 +86,25 @@ sessions {
 
 messages {
     id (auto-increment)
-    sessionId
+    conversationId
     role (ENUM - user, assistant)
     content
     createdAt
     updatedAt
 
-    (id,sessionId) is unique
+    (id,conversationId) is unique
+}
+
+message_sources {
+    id (UUID, PK)
+
+    messageId (FK)
+    conversationId (FK)
+    chunkId (FK)
+
+    relevanceRank
+
+    createdAt
 }
 ```
 
@@ -229,7 +265,54 @@ The auth flow is clear and secure:
 3.  **FastAPI** independently verifies the JWT against Supabase's public keys, ensuring the request is authentic.
 4.  **Supabase's Row Level Security** automatically enforces that the user can only access their own data, providing a powerful and scalable security model for your RAG application.
 
+# Ingestion Flow
+
+From a frontend/full-stack perspective, blob storage (like S3) is just a dumb file store—it cannot split text or create embeddings on its own. Your backend (or a background worker) has to **download the file, extract raw text from the file format, split that text into chunks, generate embeddings, and save them to a vector database**.
+
+Here is the end-to-end flow starting right after the pre-signed URL upload finishes.
+
+---
+
+## Step-by-Step Pipeline After S3 Upload
+
+1. **Trigger the ingestion job:** Once the frontend finishes uploading to S3, notify your backend (via an API call after upload completes, or via an S3 event notification pushing a message to a queue like SQS). Doing this asynchronously in a background worker avoids HTTP timeouts on 100–200 page files.
+2. **Fetch and parse raw text:** Your worker downloads the file from S3 and extracts text. Plain `.txt` or `.md` files are straightforward; a 100–200 page `.pdf` or `.docx` needs a parser/extractor first because PDFs store layout and positioning rather than clean paragraphs.
+3. **Chunk the text (simple baseline):** Split the extracted text into chunks.
+4. **Embed and upsert to a vector DB:** Send each chunk's text to an embedding model API to get a vector (array of floats), then store the vector along with metadata (such as `documentId`, `chunkIndex`, and `pageNumber` if available) in your vector database.
+5. **Query at runtime (RAG):** When a user asks a question, embed the user's query, run a similarity search in the vector DB to fetch the top matching chunks, and pass those chunks into the LLM prompt as context.
+
+---
+
+## Simple Mental Model for a Full-Stack Engineer
+
+```text
+[Frontend] --(1. upload via pre-signed URL)--> [S3 Blob Store]
+     |                                                |
+     +--(2. notify / trigger job)-----> [Backend Worker]
+                                            |
+                          (3. download & extract text)
+                                            |
+                          (4. split into fixed chunks)
+                                            |
+                          (5. call Embedding API)
+                                            |
+                                            v
+                                     [Vector DB] <---(6. top-k search)-- [RAG Query API]
+
+```
+
+---
+
+## Two Practical Gotchas on 100–200 Page Files
+
+- **Keep ingestion async:** Processing 200 pages (parsing + embedding dozens or hundreds of chunks) can take seconds to tens of seconds. Return a job/document status (`processing` -> `ready`) to the frontend and poll or push status updates.
+- **Attach metadata early:** Even with the simplest chunking method, saving `doc_id` and `chunk_index` alongside each vector makes debugging, citations, and deleting/re-ingesting a document much easier later.
+
 # References
 
 - Project Structure - https://gemini.google.com/app/0fe9861df79a396b?hl=en-IN
 - Auth Strcuture - https://chat.deepseek.com/a/chat/s/a2b93207-dbcc-4cd3-8f28-56f1349853e3
+- Original Project Idea - https://chatgpt.com/c/6b0d8acb-04b0-83ec-a51a-f24921c83057
+- Project Requirements and understandings - https://chatgpt.com/c/6b10af5d-8434-83ee-8360-6508eb1f8c9c
+- Schema Design and app design - https://chatgpt.com/c/6b10bf3c-bf28-83ee-bb28-92eb94ffe18f
+- Chunking flow - https://chat.deepseek.com/a/chat/s/f954116a-b72a-4b6b-89c6-182da2946209 , https://gemini.google.com/app/5bf997008d4fb42a?hl=en-IN
